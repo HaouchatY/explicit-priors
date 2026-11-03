@@ -68,6 +68,15 @@ class Hat:
         out[..., -1] = sg * (a - 1).clamp(min=0)
         return out[..., 1:]
 
+    def sparse(self, u):
+        """The non-zero values of :py:meth:`features`: indices (..., 3) and values (..., 3) of two hats and the
+        tail."""
+        _, a, _, j, f = self._cell(u)
+        sg = torch.sign(u)[..., None]
+        idx = torch.stack([(j - 1).clamp(min=0), j, torch.full_like(j, self.n)], -1)
+        val = torch.stack([(1 - f) * (j > 0), f, (a - 1).clamp(min=0)], -1) * sg
+        return idx, val
+
     def derivatives(self, u):
         """(..., n+1) values :math:`b_a'(u)`."""
         t, a, _, j, _ = self._cell(u)
@@ -77,6 +86,21 @@ class Hat:
         out.scatter_add_(-1, j[..., None] + 1, inv[..., None])
         out[..., -1] = (a > 1).to(u.dtype)
         return out[..., 1:]
+
+    def derivatives_sum(self, u):
+        """(K, n+1) sums of :math:`b_a'(u)` over (B, K, ...) responses: the slopes are constant on the cells, so a
+        histogram of the cells."""
+        t, a, _, j, _ = self._cell(u)
+        K, m = u.shape[1], self.n + 2
+        cell = torch.where(a < 1, j, torch.where(a > 1, self.n, self.n + 1))  # n: tail, n + 1: |u| = 1 (slope 0)
+        k = torch.arange(K, device=u.device).view((1, K) + (1,) * (u.dim() - 2))
+        cnt = torch.bincount((k * m + cell).flatten(), minlength=K * m).view(K, m).double()
+        inv = cnt[:, : self.n] / (t[1:] - t[:-1])
+        out = torch.zeros(K, m, device=u.device, dtype=torch.float64)
+        out[:, : self.n] -= inv
+        out[:, 1 : self.n + 1] += inv
+        out[:, -1] = cnt[:, self.n]
+        return out[:, 1:]
 
     def _knots(self, coef):
         v = torch.cat([torch.zeros_like(coef[:, :1]), coef[:, :-1]], 1)  # psi at t_0 .. t_n
@@ -167,6 +191,10 @@ class Gauss:
         uu = u[..., None]
         e1, e2 = torch.exp(-0.5 * ((uu - mu) / h) ** 2), torch.exp(-0.5 * ((uu + mu) / h) ** 2)
         return torch.cat([(-(uu - mu) * e1 + (uu + mu) * e2) / h**2, torch.ones_like(uu)], -1)
+
+    def derivatives_sum(self, u):
+        """(K, n+1) sums of :math:`b_a'(u)` over (B, K, ...) responses."""
+        return self.derivatives(u).sum([0] + list(range(2, u.dim())), dtype=torch.float64)
 
     def psi(self, u, coef):
         K = coef.shape[0]

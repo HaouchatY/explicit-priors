@@ -37,6 +37,9 @@ SMOOTHS = (0.0, 1.0, 10.0, 100.0, 1e3, 1e4)
 
 
 # ---------------------------------------------------------------------------- normal equations
+BLOCKS = 16  # A is symmetric: computed by row blocks, from the diagonal on
+
+
 def _chunks(prior, x):
     """Filter ranges whose basis fields fit in about 1.6 GB."""
     K, n = prior.filters.shape[0], prior.basis.size
@@ -57,7 +60,12 @@ def features(prior, x):
     else:  # large filters: sum the groups in the Fourier domain, one inverse FFT per basis potential
         G = torch.zeros(B, n_pot, n, H, W // 2 + 1, device=z.device, dtype=spec.dtype)
     for k0, k1 in _chunks(prior, x):
-        b = prior.basis.features(z[:, k0:k1] / s[:, k0:k1]).permute(0, 1, 4, 2, 3)  # (B, k, n, h, w)
+        u = z[:, k0:k1] / s[:, k0:k1]
+        if hasattr(prior.basis, "sparse"):  # few non-zero basis functions per response
+            i, v = prior.basis.sparse(u)
+            b = z.new_zeros(B, k1 - k0, n, h, w).scatter_add_(2, i.movedim(-1, 2), v.movedim(-1, 2))
+        else:
+            b = prior.basis.features(u).movedim(-1, 2)  # (B, k, n, h, w)
         if spec is None:
             Gk = F.conv_transpose2d(
                 b.reshape(B, (k1 - k0) * n, h, w),
@@ -79,8 +87,8 @@ def divergence(prior, x):
     norms = (prior.filters.double() ** 2).sum((1, 2))
     out = torch.zeros(prior.coef.shape, device=z.device, dtype=torch.float64)
     for k0, k1 in _chunks(prior, x):
-        db = prior.basis.derivatives(z[:, k0:k1] / s[:, k0:k1]) / s[:, k0:k1, ..., None]
-        out.index_add_(0, prior.groups[k0:k1], db.sum((0, 2, 3), dtype=torch.float64) * norms[k0:k1, None])
+        db = prior.basis.derivatives_sum(z[:, k0:k1] / s[:, k0:k1]) / s[0, k0:k1, 0]
+        out.index_add_(0, prior.groups[k0:k1], db * norms[k0:k1, None])
     return out.reshape(-1)
 
 
@@ -100,6 +108,7 @@ def normal_equations(prior, pairs):
     D = prior.coef.numel()
     A = torch.zeros(D, D, device=prior.filters.device, dtype=torch.float64)
     d = torch.zeros(D, device=prior.filters.device, dtype=torch.float64)
+    e = [D * i // BLOCKS for i in range(BLOCKS + 1)]
     n = 0
     for p, t in pairs:
         G = features(prior, p)
@@ -109,11 +118,13 @@ def normal_equations(prior, pairs):
             m = prior.size - 1
             H, W = p.shape[-2:]
             G, t = G[..., m : H - m, m : W - m], t[..., m : H - m, m : W - m]
-        G = G.transpose(0, 1).reshape(D, -1).double()
-        A += G @ G.T
+        G = G.transpose(0, 1).to(torch.float64, memory_format=torch.contiguous_format).reshape(D, -1)
+        for a, b in zip(e[:-1], e[1:]):
+            A[a:b, a:].addmm_(G[a:b], G[a:].T)
         if t is not None:
             d += G @ t.reshape(-1).double()
         n += G.shape[1]
+    A = A.triu() + A.triu(1).T
     return A / n, d / n
 
 

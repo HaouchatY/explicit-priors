@@ -32,6 +32,19 @@ def test_derivatives(basis):
         assert torch.allclose(basis.derivatives(u.detach())[:, a], g, atol=1e-8 * float(g.abs().max()) + 1e-12)
 
 
+@pytest.mark.parametrize("basis", [ep.Hat(), ep.Gauss()])
+def test_derivatives_sum(basis):
+    u = 3 * torch.rand(2, 3, 50, dtype=torch.float64) - 1.5
+    assert torch.allclose(basis.derivatives_sum(u), basis.derivatives(u).sum((0, 2)))
+
+
+def test_hat_sparse():
+    h = ep.Hat()
+    u = 3 * torch.rand(2000, dtype=torch.float64) - 1.5
+    i, v = h.sparse(u)
+    assert torch.equal(torch.zeros(2000, h.size, dtype=torch.float64).scatter_add_(-1, i, v), h.features(u))
+
+
 def test_hat_constraints():
     h = ep.Hat()
     u = torch.linspace(1e-4, 1.5, 2000, dtype=torch.float64).view(1, 1, -1)
