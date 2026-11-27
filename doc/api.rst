@@ -42,6 +42,8 @@ Denoising and Inverse Problems
 
 .. autofunction:: explicit_priors.fista
 
+.. autofunction:: explicit_priors.lipschitz
+
 
 Filter Banks
 ------------

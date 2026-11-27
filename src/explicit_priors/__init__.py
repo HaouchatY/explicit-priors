@@ -13,6 +13,7 @@ from .basis import (
 from .denoise import (
     denoise as denoise,
     fista as fista,
+    lipschitz as lipschitz,
     map_estimate as map_estimate,
     one_step as one_step,
 )
