@@ -19,7 +19,9 @@ objective         fits                                   normal equations
 
 with :math:`y = x + \sigma n`. For ``"map"``, :math:`m` is the one-step MMSE estimate, so the MAP
 denoiser returns :math:`m` (Gribonval 2011); ``refine`` Gauss--Newton steps then use
-:math:`m = ` the MAP estimate itself and the target :math:`(y - x)/\sigma^2`.
+:math:`m = ` the MAP estimate itself and the target :math:`(y - x)/\sigma^2`. With ``fast=True`` each step is one
+full solve at MAP points from a fixed-step solver, warm-started from the previous step; otherwise the step length is
+searched on the held-out images.
 
 The ridge and smoothness weights are chosen on held-out images by the same objective. Shape
 constraints (``"monotone"``: potentials non-decreasing in :math:`|z|`; ``"convex"``) turn the
@@ -29,7 +31,7 @@ solve into a non-negative quadratic program.
 import torch
 import torch.nn.functional as F
 
-from .denoise import map_estimate, one_step
+from .denoise import _map_fixed, _pad, lipschitz, map_estimate, one_step
 from .foe import FoE
 
 RIDGES = (1e-8, 1e-7, 1e-6, 1e-5, 1e-4, 1e-3)
@@ -238,6 +240,7 @@ def fit(
     val: float = 0.1,
     reg="auto",
     refine: int = 0,
+    fast: bool = True,
     batch: int = None,
     device=None,
     seed: int = 0,
@@ -270,6 +273,10 @@ def fit(
         "auto", or (ridge, smooth).
     refine: int
         Gauss--Newton steps on the MAP denoiser ("map" only).
+    fast: bool
+        Full Gauss--Newton steps at MAP points from the fixed-step solver (100 iterations, then 15 warm-started
+        ones), without the held-out step search: use 20 to 40 steps. False: damped steps, the step length searched
+        on the held-out images.
     batch: int
         Images per batch (default: from the problem size).
     device: str
@@ -321,6 +328,9 @@ def fit(
         prior.sigma, prior.objective = sigma, objective
         log(f"fit {objective}: {prior.coef.numel()} coefficients, ridge {reg[0]:g}, smooth {reg[1]:g}")
         warm = {}  # MAP points of the previous step, to warm-start the next one
+        if fast and objective == "map" and refine:
+            _refine_fast(prior, train, sigma, batch, device, seed, R, T, reg, refine, log)
+            return prior
         for it in range(refine if objective == "map" else 0):
             c = _gauss_newton(prior, train, held, sigma, batch, device, seed, R, T, reg, warm)
             if c is None:
@@ -366,3 +376,26 @@ def _gauss_newton(prior, train, held, sigma, batch, device, seed, R, T, reg, war
             best = (l_, c)
     prior.coef.copy_(c0.view_as(prior.coef))
     return None if best[1] is c0 else best[1]
+
+
+def _refine_fast(prior, train, sigma, batch, device, seed, R, T, reg, steps, log, iters=(100, 15)):
+    r"""Full Gauss--Newton steps on :math:`E\|\hat x_{MAP}(y) - x\|^2`. The MAP points stay on the device and warm-start
+    the next step; one curvature estimate per step sets the step of the MAP solver."""
+    beta = sigma**2
+    p = max(16, prior.size - 1)
+    data = [(x, _pad(y, p)) for x, y in _noisy(train, sigma, 64, device, seed)]
+    pts = [None] * len(data)
+    for it in range(steps):
+        L = None
+        for j, (_, yp) in enumerate(data):
+            if pts[j] is not None and L is None:
+                L = 1.0 + 1.3 * beta * lipschitz(prior, pts[j][:8])
+            pts[j] = _map_fixed(prior, yp, beta, iters[pts[j] is not None], pts[j], L)
+        pairs = (
+            (q[i : i + batch, p:-p, p:-p], (yp[i : i + batch, p:-p, p:-p] - x[i : i + batch]) / beta)
+            for (x, yp), q in zip(data, pts)
+            for i in range(0, len(x), batch)
+        )
+        A, d = normal_equations(prior, pairs)
+        prior.coef.copy_(solve(A, d, reg[0], reg[1], R, T).view_as(prior.coef))
+        log(f"fit map: Gauss-Newton step {it + 1} (fast)")
