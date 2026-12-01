@@ -73,6 +73,11 @@ Usage
    prior = ep.fit(ep.filters.dct(7), images, sigma=0.1, objective="map")
    x = ep.denoise(prior, y)
 
+   # one-step MMSE denoiser on the 482 explicit filters, with a local-energy term
+   prior = ep.pretrained("mmse_482")  # or fit it on your images (about 40 s on a GPU for 400 crops of 180 x 180):
+   prior = ep.fit_local(images, sigma=25 / 255)
+   x = ep.denoise(prior, y)
+
 
 Setup
 -----

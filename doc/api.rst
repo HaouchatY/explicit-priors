@@ -21,6 +21,8 @@ Fitting
 
 .. autofunction:: explicit_priors.fit
 
+.. autofunction:: explicit_priors.fit_local
+
 .. autofunction:: explicit_priors.learn_filters
 
 
@@ -70,6 +72,8 @@ Filter Banks
 .. autofunction:: explicit_priors.filters.dilate
 
 .. autofunction:: explicit_priors.filters.normalize
+
+.. autofunction:: explicit_priors.filters.explicit482
 
 
 Potential Bases

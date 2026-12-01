@@ -7,7 +7,8 @@ closed form from image patches. :py:func:`~explicit_priors.learn_filters` learns
 potentials.
 
 Every bank is returned as a (K, s, s) float32 tensor of zero-mean, unit-norm filters. Banks of
-different sizes combine with :py:func:`stack`.
+different sizes combine with :py:func:`stack`. :py:func:`explicit482` returns the 482 explicit filters of the
+shipped ``"mmse_482"`` model, with their groups.
 """
 
 import math
@@ -304,3 +305,23 @@ def dilate(filters, factor: int):
     g = torch.exp(-0.5 * (torch.arange(-R, R + 1) / (0.5 * factor)) ** 2)
     g2 = torch.outer(g, g) / g.sum() ** 2
     return normalize(F.conv2d(up[:, None], g2[None, None], padding=2 * R)[:, 0])
+
+
+def explicit482():
+    """
+    The 482 explicit filters of the shipped ``"mmse_482"`` model: Gabor filters, derivatives and Laplacians of
+    Gaussians and DCT filters of several sizes, picked greedily from a pool of 3239 for the one-step MMSE denoiser at
+    noise 25 / 255. 98 filters stand alone, the others come in 48 orbits of 8 rotations and flips.
+
+    Returns
+    -------
+    filters: Tensor
+        (482, 61, 61) float32, centred.
+    groups: Tensor
+        (482,) orbit of every filter (146 orbits), to share the functions of
+        :py:func:`~explicit_priors.fit_local`.
+    """
+    from .pretrained import WEIGHTS
+
+    d = torch.load(WEIGHTS / "mmse_482.pt", map_location="cpu", weights_only=True)
+    return d["filters"], d["groups"]

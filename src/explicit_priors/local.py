@@ -16,6 +16,15 @@ def _box(v, r):
     return v.reshape(shape)
 
 
+def _spectra(filters, shape):
+    """(K, H, W // 2 + 1) transfer functions of the centred (K, s, s) filters, s odd, for (H, W) images."""
+    s = filters.shape[-1]
+    h = torch.zeros((filters.shape[0], *shape), device=filters.device, dtype=torch.float64)
+    h[:, :s, :s] = filters.double()
+    h = torch.roll(h, (-(s // 2), -(s // 2)), dims=(1, 2))
+    return torch.fft.rfft2(h).to(torch.complex64)
+
+
 class LocalFoE(torch.nn.Module):
     r"""
     Fields of experts with a local-energy term.
@@ -90,11 +99,7 @@ class LocalFoE(torch.nn.Module):
         """(K, H, W // 2 + 1) transfer functions of the centred filters for images of this shape (cached)."""
         key = (tuple(shape), self.filters.device)
         if key not in self._spec:
-            s = self.size
-            h = torch.zeros((self.filters.shape[0], *shape), device=self.filters.device, dtype=torch.float64)
-            h[:, :s, :s] = self.filters.double()
-            h = torch.roll(h, (-(s // 2), -(s // 2)), dims=(1, 2))
-            self._spec = {key: torch.fft.rfft2(h).to(torch.complex64)}
+            self._spec = {key: _spectra(self.filters, shape)}
         return self._spec[key]
 
     def psi(self, z, g):

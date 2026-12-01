@@ -22,3 +22,8 @@ def test_pretrained_mmse(device):
     y = x + prior.sigma * torch.randn(x.shape, generator=g).to(device)
     xh = ep.denoise(prior, y)
     assert xh.shape == y.shape and ((xh - x) ** 2).mean() < 0.5 * ((y - x) ** 2).mean()
+
+
+def test_explicit482():
+    f, g = ep.filters.explicit482()
+    assert f.shape == (482, 61, 61) and g.shape == (482,) and int(g.max()) == 145

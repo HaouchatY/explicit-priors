@@ -24,3 +24,13 @@ pre-commit install
 # run test suite
 pytest src/explicit_priors_tests
 ```
+
+## Usage
+
+```python
+import explicit_priors as ep
+
+prior = ep.fit(ep.filters.dct(7), images, sigma=0.1, objective="map")  # or ep.pretrained("map_0.1")
+prior = ep.fit_local(images, sigma=25 / 255)  # 482 explicit filters + local energy, or ep.pretrained("mmse_482")
+x = ep.denoise(prior, y)
+```
