@@ -30,6 +30,9 @@ Model
 .. autoclass:: explicit_priors.FoE
    :members: energy, grad, energy_grad, responses, psi, phi, potentials, save, load
 
+.. autoclass:: explicit_priors.LocalFoE
+   :members: grad, save, load
+
 
 Denoising and Inverse Problems
 ------------------------------
